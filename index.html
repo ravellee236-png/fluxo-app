@@ -1,3 +1,5 @@
+
+HTML
 <!DOCTYPE html>
 <html lang="pt-BR" class="dark">
 <head>
@@ -132,4 +134,798 @@
       return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
     }
 
-    const PREV_MONTH = offsetMonth
+    const PREV_MONTH = offsetMonth(CURR_MONTH, -1);
+
+    const DEFAULT_STATE = {
+      tab: 'finance',
+      month: CURR_MONTH,
+      privacy: false,
+      pinHash: null,
+      budgetMonthly: 3500,
+      categories: ['Alimentação', 'Transporte', 'Moradia', 'Lazer', 'Saúde', 'Assinaturas', 'Salário', 'Investimentos'],
+      accounts: ['Nubank', 'Carteira', 'VR / VA'],
+      transactions: [
+        { id: 't1', type: 'income', title: 'Salário', amount: 5200, category: 'Salário', account: 'Nubank', date: CURR_MONTH + '-05', recurring: true, dayOfMonth: 5 },
+        { id: 't2', type: 'expense', title: 'Mercado semanal', amount: 240, category: 'Alimentação', account: 'VR / VA', date: TODAY_ISO, recurring: false, dayOfMonth: null },
+        { id: 't3', type: 'expense', title: 'Streaming', amount: 45, category: 'Assinaturas', account: 'Nubank', date: CURR_MONTH + '-10', recurring: true, dayOfMonth: 10 },
+        { id: 't4', type: 'goal', title: 'Aporte Reserva', amount: 300, category: 'Investimentos', account: 'Nubank', date: TODAY_ISO, goalId: 'g1', recurring: false, dayOfMonth: null },
+        { id: 'tp1', type: 'income', title: 'Salário', amount: 4800, category: 'Salário', account: 'Nubank', date: PREV_MONTH + '-05', recurring: false, dayOfMonth: null },
+        { id: 'tp2', type: 'expense', title: 'Mercado', amount: 325, category: 'Alimentação', account: 'VR / VA', date: PREV_MONTH + '-12', recurring: false, dayOfMonth: null },
+        { id: 'tp3', type: 'goal', title: 'Aporte Reserva', amount: 200, category: 'Investimentos', account: 'Nubank', date: PREV_MONTH + '-15', goalId: 'g1', recurring: false, dayOfMonth: null }
+      ],
+      habits: [
+        { id: 'h1', title: 'Não pedir delivery', streak: 4, doneDates: [TODAY_ISO, PREV_MONTH + '-10'], savingAmount: 35, goalId: 'g1' },
+        { id: 'h2', title: 'Treinar 40 min', streak: 7, doneDates: [], savingAmount: 0, goalId: null }
+      ],
+      goals: [
+        { id: 'g1', title: 'Reserva / Viagem', target: 6000, current: 1750 }
+      ],
+      tasks: [
+        { id: 'k1', title: 'Revisar orçamento mensal', done: false, cost: 0, category: 'Moradia', dueDate: TODAY_ISO },
+        { id: 'k2', title: 'Check-up odontológico', done: false, cost: 180, category: 'Saúde', dueDate: TODAY_ISO }
+      ],
+      notes: [
+        { id: 'n1', title: 'Ideias para o mês', body: 'Cortar gastos duplicados e exportar backup JSON no fim do mês.', updatedAt: TODAY_ISO }
+      ]
+    };
+
+    let state = loadState();
+    let undoStack = null;
+    let undoTimer = null;
+    let pinBuffer = '';
+    let unlocked = !state.pinHash;
+
+    function cloneObj(obj) {
+      return JSON.parse(JSON.stringify(obj));
+    }
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return cloneObj(DEFAULT_STATE);
+        return { ...cloneObj(DEFAULT_STATE), ...JSON.parse(raw) };
+      } catch {
+        return cloneObj(DEFAULT_STATE);
+      }
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch (e) {
+        console.warn('Erro ao salvar no localStorage', e);
+      }
+    }
+
+    function hashPin(pin) {
+      let h = 2166136261;
+      for (let i = 0; i < pin.length; i++) {
+        h ^= pin.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      return String(h >>> 0);
+    }
+
+    function fmtMoney(v) {
+      const n = Number(v || 0);
+      const formatted = n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+      return `<span class="${state.privacy ? 'privacy-blur' : ''}">${formatted}</span>`;
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    }
+
+    function monthExpenses(monthStr) {
+      return state.transactions
+        .filter(t => t.type === 'expense' && t.date.startsWith(monthStr))
+        .reduce((acc, t) => acc + Number(t.amount || 0), 0);
+    }
+
+    function monthIncome(monthStr) {
+      return state.transactions
+        .filter(t => t.type === 'income' && t.date.startsWith(monthStr))
+        .reduce((acc, t) => acc + Number(t.amount || 0), 0);
+    }
+
+    function monthGoalDeposits(monthStr) {
+      return state.transactions
+        .filter(t => t.type === 'goal' && t.date.startsWith(monthStr))
+        .reduce((acc, t) => acc + Number(t.amount || 0), 0);
+    }
+
+    function getLastMonths(anchorMonth, count = 6) {
+      const months = [];
+      for (let i = count - 1; i >= 0; i--) {
+        months.push(offsetMonth(anchorMonth, -i));
+      }
+      return months;
+    }
+
+    function getPreviousMonth(monthStr) {
+      return offsetMonth(monthStr, -1);
+    }
+
+    function calcMomDelta(current, previous) {
+      const curr = Number(current || 0);
+      const prev = Number(previous || 0);
+      if (prev === 0) {
+        return { pct: curr === 0 ? 0 : null, label: curr === 0 ? '0%' : 'Novo', diff: curr };
+      }
+      const pct = Math.round(((curr - prev) / Math.abs(prev)) * 100);
+      const sign = pct > 0 ? '+' : '';
+      return { pct, label: `${sign}${pct}%`, diff: curr - prev };
+    }
+
+    function monthHabitCompletionRate(monthStr) {
+      if (!state.habits.length) return 0;
+      const [y, m] = monthStr.split('-').map(Number);
+      const isCurrentMonth = monthStr === CURR_MONTH;
+      const daysElapsed = isCurrentMonth ? new Date().getDate() : new Date(y, m, 0).getDate();
+      const totalSlots = state.habits.length * Math.max(1, daysElapsed);
+      const doneSlots = state.habits.reduce((acc, h) => {
+        return acc + (h.doneDates || []).filter(d => d.startsWith(monthStr)).length;
+      }, 0);
+      return Math.round((doneSlots / totalSlots) * 100);
+    }
+
+    function renderDeltaBadge(delta, { invertGood = false } = {}) {
+      if (delta.pct === null) {
+        return `<span class="inline-flex items-center rounded-full bg-accent/15 px-2 py-0.5 text-[10px] font-medium text-accent">Novo</span>`;
+      }
+      if (delta.pct === 0) {
+        return `<span class="inline-flex items-center rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-medium text-slate-400">0% vs ant.</span>`;
+      }
+      const isPositiveMove = delta.pct > 0;
+      const isGood = invertGood ? !isPositiveMove : isPositiveMove;
+      const tone = isGood ? 'bg-emerald/15 text-emerald' : 'bg-rose/15 text-rose';
+      const arrow = isPositiveMove ? '↑' : '↓';
+      return `<span class="inline-flex items-center rounded-full ${tone} px-2 py-0.5 text-[10px] font-medium">${arrow} ${delta.label} vs ant.</span>`;
+    }
+
+    function renderEvolutionDashboard() {
+      const prevMonth = getPreviousMonth(state.month);
+      const incDelta = calcMomDelta(monthIncome(state.month), monthIncome(prevMonth));
+      const expDelta = calcMomDelta(monthExpenses(state.month), monthExpenses(prevMonth));
+      const currHabitRate = monthHabitCompletionRate(state.month);
+      const prevHabitRate = monthHabitCompletionRate(prevMonth);
+      const habitDelta = calcMomDelta(currHabitRate, prevHabitRate);
+
+      const months = getLastMonths(state.month, 6);
+      const series = months.map(m => ({
+        label: m.slice(5) + '/' + m.slice(2, 4),
+        inc: monthIncome(m),
+        exp: monthExpenses(m),
+        goal: monthGoalDeposits(m)
+      }));
+      const maxVal = Math.max(100, ...series.flatMap(s => [s.inc, s.exp, s.goal]));
+
+      const byCat = {};
+      state.transactions
+        .filter(t => t.type === 'expense' && t.date.startsWith(state.month))
+        .forEach(t => {
+          byCat[t.category] = (byCat[t.category] || 0) + Number(t.amount || 0);
+        });
+      const totalExp = Math.max(1, Object.values(byCat).reduce((a, b) => a + b, 0));
+      const sortedCats = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
+
+      const habitsTotal = Math.max(1, state.habits.length);
+      const habitsDoneToday = state.habits.filter(h => h.doneDates.includes(TODAY_ISO)).length;
+      const habitsPct = Math.round((habitsDoneToday / habitsTotal) * 100);
+
+      return `
+        <section class="glass rounded-2xl p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="font-semibold text-sm">Comparativo vs. ${prevMonth}</h2>
+            <span class="text-[11px] text-slate-400">Mês a mês</span>
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            <div class="bg-surface rounded-xl p-3 space-y-1.5">
+              <p class="text-[11px] text-slate-400">Receitas</p>
+              <p class="text-sm font-bold text-emerald">${fmtMoney(monthIncome(state.month))}</p>
+              ${renderDeltaBadge(incDelta)}
+            </div>
+            <div class="bg-surface rounded-xl p-3 space-y-1.5">
+              <p class="text-[11px] text-slate-400">Despesas</p>
+              <p class="text-sm font-bold text-rose">${fmtMoney(monthExpenses(state.month))}</p>
+              ${renderDeltaBadge(expDelta, { invertGood: true })}
+            </div>
+            <div class="bg-surface rounded-xl p-3 space-y-1.5">
+              <p class="text-[11px] text-slate-400">Hábitos</p>
+              <p class="text-sm font-bold text-amber">${currHabitRate}%</p>
+              ${renderDeltaBadge(habitDelta)}
+            </div>
+          </div>
+        </section>
+
+        <section class="glass rounded-2xl p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="font-semibold text-sm">Evolução Financeira (6 meses)</h2>
+            <div class="flex items-center gap-2 text-[10px] text-slate-400">
+              <span class="flex items-center gap-1"><i class="inline-block h-2 w-2 rounded-sm bg-emerald"></i>Rec</span>
+              <span class="flex items-center gap-1"><i class="inline-block h-2 w-2 rounded-sm bg-rose"></i>Desp</span>
+              <span class="flex items-center gap-1"><i class="inline-block h-2 w-2 rounded-sm bg-accent"></i>Meta</span>
+            </div>
+          </div>
+          <div class="grid grid-cols-6 gap-2 items-end h-36 pt-2 border-b border-border/60 pb-1">
+            ${series.map(s => {
+              const hInc = Math.max(3, Math.round((s.inc / maxVal) * 100));
+              const hExp = Math.max(3, Math.round((s.exp / maxVal) * 100));
+              const hGoal = Math.max(3, Math.round((s.goal / maxVal) * 100));
+              return `
+                <div class="flex flex-col items-center gap-1 h-full justify-end">
+                  <div class="flex items-end gap-0.5 w-full justify-center h-28">
+                    <div class="w-2 rounded-t bg-emerald transition-all" style="height:${s.inc ? hInc : 0}%"></div>
+                    <div class="w-2 rounded-t bg-rose transition-all" style="height:${s.exp ? hExp : 0}%"></div>
+                    <div class="w-2 rounded-t bg-accent transition-all" style="height:${s.goal ? hGoal : 0}%"></div>
+                  </div>
+                  <span class="text-[10px] text-slate-400">${s.label}</span>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </section>
+
+        <section class="glass rounded-2xl p-4 space-y-2.5">
+          <div class="flex justify-between items-center">
+            <h2 class="font-semibold text-sm">Despesas por Categoria (${state.month})</h2>
+            <span class="text-xs text-slate-400">${fmtMoney(monthExpenses(state.month))}</span>
+          </div>
+          ${sortedCats.length ? sortedCats.map(([cat, val]) => {
+            const pct = Math.round((val / totalExp) * 100);
+            return `
+              <div class="space-y-1 text-xs">
+                <div class="flex justify-between">
+                  <span class="text-slate-200">${escapeHtml(cat)}</span>
+                  <span class="text-slate-400">${fmtMoney(val)} (${pct}%)</span>
+                </div>
+                <div class="h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                  <div class="h-full bg-rose rounded-full" style="width:${pct}%"></div>
+                </div>
+              </div>
+            `;
+          }).join('') : '<p class="text-xs text-slate-500">Sem despesas registradas neste mês.</p>'}
+        </section>
+
+        <section class="grid grid-cols-2 gap-3">
+          <div class="glass rounded-2xl p-4 space-y-2">
+            <p class="text-xs text-slate-400">Hábitos hoje</p>
+            <p class="text-2xl font-bold text-amber">${habitsPct}%</p>
+            <div class="h-1.5 rounded-full bg-slate-800 overflow-hidden">
+              <div class="h-full bg-amber rounded-full" style="width:${habitsPct}%"></div>
+            </div>
+            <p class="text-[11px] text-slate-400">${habitsDoneToday} de ${state.habits.length} concluídos</p>
+          </div>
+          <div class="glass rounded-2xl p-4 space-y-2">
+            <p class="text-xs text-slate-400">Total em Metas</p>
+            <p class="text-lg font-bold text-accent">${fmtMoney(state.goals.reduce((a, g) => a + Number(g.current || 0), 0))}</p>
+            <p class="text-[11px] text-slate-400">Aporte no mês: ${fmtMoney(monthGoalDeposits(state.month))}</p>
+          </div>
+        </section>
+      `;
+    }
+
+    function runRecurringForMonth(monthStr) {
+      const templates = state.transactions.filter(t => t.recurring && t.dayOfMonth);
+      let added = 0;
+      for (const tpl of templates) {
+        const day = String(Math.min(28, Math.max(1, tpl.dayOfMonth))).padStart(2, '0');
+        const targetDate = `${monthStr}-${day}`;
+        const exists = state.transactions.some(
+          t => t.title === tpl.title && t.type === tpl.type && t.date.startsWith(monthStr) && t.id !== tpl.id
+        );
+        if (!exists && monthStr !== tpl.date.slice(0, 7)) {
+          state.transactions.unshift({
+            ...tpl,
+            id: 't_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+            date: targetDate,
+            recurring: false
+          });
+          added++;
+        }
+      }
+      if (added > 0) saveState();
+    }
+
+    function setUndo(label, restoreFn) {
+      clearTimeout(undoTimer);
+      undoStack = restoreFn;
+      document.getElementById('undoText').textContent = label;
+      const toast = document.getElementById('undoToast');
+      toast.classList.remove('hidden');
+      toast.classList.add('flex');
+      undoTimer = setTimeout(() => {
+        toast.classList.add('hidden');
+        toast.classList.remove('flex');
+        undoStack = null;
+      }, 5000);
+    }
+
+    function runUndo() {
+      if (!undoStack) return;
+      undoStack();
+      clearTimeout(undoTimer);
+      document.getElementById('undoToast').classList.add('hidden');
+      undoStack = null;
+      saveState();
+      render();
+    }
+
+    function setTab(tab) { state.tab = tab; saveState(); render(); }
+    function togglePrivacy() { state.privacy = !state.privacy; saveState(); render(); }
+    function toggleSearch() {
+      const bar = document.getElementById('searchBar');
+      bar.classList.toggle('hidden');
+      if (!bar.classList.contains('hidden')) { document.getElementById('searchInput').focus(); render(); }
+    }
+    function clearSearch() { document.getElementById('searchInput').value = ''; render(); }
+    function changeMonth(delta) {
+      state.month = offsetMonth(state.month, delta);
+      runRecurringForMonth(state.month);
+      saveState();
+      render();
+    }
+    function lockNow() {
+      if (!state.pinHash) return;
+      unlocked = false;
+      pinBuffer = '';
+      showPinLock();
+    }
+    function showPinLock() {
+      document.getElementById('pinLockScreen').classList.remove('hidden');
+      document.getElementById('pinLockScreen').classList.add('flex');
+      updatePinDots();
+    }
+    function renderPinPad() {
+      const pad = document.getElementById('pinPad');
+      const keys = ['1','2','3','4','5','6','7','8','9','⌫','0','OK'];
+      pad.innerHTML = keys.map(k => `<button onclick="pressPin('${k}')" class="glass rounded-2xl py-3.5 hover:border-accent/60">${k}</button>`).join('');
+    }
+    function updatePinDots() {
+      document.querySelectorAll('#pinDots span').forEach((el, i) => {
+        el.className = i < pinBuffer.length ? 'h-3.5 w-3.5 rounded-full bg-accent' : 'h-3.5 w-3.5 rounded-full border border-slate-500';
+      });
+    }
+    function pressPin(key) {
+      const err = document.getElementById('pinError');
+      err.textContent = '';
+      if (key === '⌫') pinBuffer = pinBuffer.slice(0, -1);
+      else if (key === 'OK') {
+        if (hashPin(pinBuffer) === state.pinHash) {
+          unlocked = true; pinBuffer = '';
+          document.getElementById('pinLockScreen').classList.add('hidden');
+          document.getElementById('pinLockScreen').classList.remove('flex');
+          render();
+        } else { err.textContent = 'PIN incorreto'; pinBuffer = ''; }
+      } else if (pinBuffer.length < 4) {
+        pinBuffer += key;
+        if (pinBuffer.length === 4) pressPin('OK');
+      }
+      updatePinDots();
+    }
+
+    function renderSearch() {
+      const bar = document.getElementById('searchBar');
+      if (bar.classList.contains('hidden')) return;
+      const q = (document.getElementById('searchInput').value || '').trim().toLowerCase();
+      const box = document.getElementById('searchResults');
+      if (!q) { box.innerHTML = '<p class="text-slate-500">Digite um termo para pesquisar.</p>'; return; }
+      const hits = [];
+      state.transactions.filter(t => t.title.toLowerCase().includes(q) || t.category.toLowerCase().includes(q)).forEach(t => hits.push(`💳 ${t.title} (${t.date})`));
+      state.tasks.filter(t => t.title.toLowerCase().includes(q)).forEach(t => hits.push(`✅ ${t.title}`));
+      state.habits.filter(h => h.title.toLowerCase().includes(q)).forEach(h => hits.push(`🔥 ${h.title}`));
+      state.notes.filter(n => n.title.toLowerCase().includes(q) || n.body.toLowerCase().includes(q)).forEach(n => hits.push(`📝 ${n.title}`));
+      box.innerHTML = hits.length ? hits.map(h => `<div class="rounded-lg bg-surface px-2.5 py-1.5 text-slate-200">${escapeHtml(h)}</div>`).join('') : '<p class="text-slate-500">Nenhum resultado encontrado.</p>';
+    }
+
+    function safeDailySpend() {
+      const spent = monthExpenses(CURR_MONTH);
+      const remaining = Math.max(0, Number(state.budgetMonthly || 0) - spent);
+      const now = new Date();
+      const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+      return remaining / Math.max(1, daysInMonth - now.getDate() + 1);
+    }
+
+    function toggleHabit(id) {
+      const h = state.habits.find(x => x.id === id);
+      if (!h) return;
+      const idx = h.doneDates.indexOf(TODAY_ISO);
+      if (idx >= 0) { h.doneDates.splice(idx, 1); h.streak = Math.max(0, h.streak - 1); }
+      else {
+        h.doneDates.push(TODAY_ISO); h.streak += 1;
+        if (h.savingAmount > 0 && h.goalId) {
+          const g = state.goals.find(x => x.id === h.goalId);
+          if (g && confirm(`Economizou R$ ${h.savingAmount} com "${h.title}". Enviar para "${g.title}"?`)) {
+            g.current += Number(h.savingAmount);
+          }
+        }
+      }
+      saveState(); render();
+    }
+
+    function toggleTask(id) {
+      const k = state.tasks.find(x => x.id === id);
+      if (!k) return;
+      k.done = !k.done;
+      if (k.done && Number(k.cost) > 0) {
+        state.transactions.unshift({
+          id: 't_' + Date.now(), type: 'expense', title: k.title, amount: Number(k.cost),
+          category: k.category || 'Saúde', account: state.accounts[0] || 'Nubank',
+          date: TODAY_ISO, recurring: false, dayOfMonth: null
+        });
+      }
+      saveState(); render();
+    }
+
+    function deleteItem(collection, id, label) {
+      const idx = state[collection].findIndex(x => x.id === id);
+      if (idx < 0) return;
+      const [removed] = state[collection].splice(idx, 1);
+      saveState(); render();
+      setUndo(`"${label}" removido`, () => { state[collection].splice(idx, 0, removed); });
+    }
+
+    function exportJSON() {
+      downloadBlob(new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' }), `fluxo-backup-${TODAY_ISO}.json`);
+    }
+    function importJSON(file) {
+      if (!file) return;
+      const r = new FileReader();
+      r.onload = () => {
+        try { state = { ...cloneObj(DEFAULT_STATE), ...JSON.parse(r.result) }; saveState(); render(); alert('Backup restaurado!'); }
+        catch { alert('Arquivo JSON inválido.'); }
+      };
+      r.readAsText(file);
+    }
+    function exportCSV() {
+      const rows = [['Data', 'Tipo', 'Descricao', 'Categoria', 'Conta', 'Valor']];
+      for (const t of state.transactions) {
+        const label = t.type === 'income' ? 'Receita' : t.type === 'goal' ? 'Aporte Meta' : 'Despesa';
+        rows.push([t.date, label, t.title, t.category, t.account, String(t.amount)]);
+      }
+      const csv = rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\n');
+      downloadBlob(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8;' }), `fluxo-financas-${state.month}.csv`);
+    }
+    function downloadBlob(blob, filename) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = filename; a.click(); URL.revokeObjectURL(url);
+    }
+
+    function openModal(type, id = null) {
+      const backdrop = document.getElementById('modalBackdrop');
+      const card = document.getElementById('modalCard');
+      backdrop.classList.remove('hidden'); backdrop.classList.add('flex');
+
+      if (type === 'tx') {
+        const item = state.transactions.find(x => x.id === id) || {
+          type: 'expense', title: '', amount: '', category: state.categories[0] || 'Geral',
+          account: state.accounts[0] || 'Nubank', date: TODAY_ISO, recurring: false, dayOfMonth: 10, goalId: state.goals[0]?.id || ''
+        };
+        card.innerHTML = `
+          <div class="flex justify-between items-center"><h3 class="font-semibold">${id ? 'Editar' : 'Novo'} lançamento</h3><button onclick="closeModal()">✕</button></div>
+          <form onsubmit="saveTx(event, '${id || ''}')" class="space-y-3 text-sm">
+            <select name="type" onchange="toggleTxFields(this.value)" class="w-full bg-surface border border-border rounded-xl px-3 py-2">
+              <option value="expense" ${item.type === 'expense' ? 'selected' : ''}>Despesa</option>
+              <option value="income" ${item.type === 'income' ? 'selected' : ''}>Receita</option>
+              <option value="goal" ${item.type === 'goal' ? 'selected' : ''}>Aporte em Meta</option>
+            </select>
+            <input name="title" required value="${escapeHtml(item.title)}" placeholder="Descrição" class="w-full bg-surface border border-border rounded-xl px-3 py-2" />
+            <input name="amount" type="number" step="0.01" required value="${item.amount}" placeholder="Valor total (R$)" class="w-full bg-surface border border-border rounded-xl px-3 py-2" />
+            <div id="goalSelectWrap" class="${item.type === 'goal' ? '' : 'hidden'}">
+              <select name="goalId" class="w-full bg-surface border border-border rounded-xl px-3 py-2">
+                ${state.goals.map(g => `<option value="${g.id}" ${item.goalId === g.id ? 'selected' : ''}>${escapeHtml(g.title)}</option>`).join('')}
+              </select>
+            </div>
+            <div id="installmentWrap" class="${!id && item.type === 'expense' ? '' : 'hidden'}">
+              <label class="text-xs text-slate-400">Parcelas (1 = à vista, 2 a 36 = parcelado)</label>
+              <input name="installments" type="number" min="1" max="36" value="1" class="mt-1 w-full bg-surface border border-border rounded-xl px-3 py-2" />
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <select name="category" class="bg-surface border border-border rounded-xl px-3 py-2">
+                ${state.categories.map(c => `<option ${item.category === c ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
+              </select>
+              <select name="account" class="bg-surface border border-border rounded-xl px-3 py-2">
+                ${state.accounts.map(a => `<option ${item.account === a ? 'selected' : ''}>${escapeHtml(a)}</option>`).join('')}
+              </select>
+            </div>
+            <input name="date" type="date" value="${item.date}" class="w-full bg-surface border border-border rounded-xl px-3 py-2" />
+            <label class="flex items-center gap-2 text-xs text-slate-300">
+              <input type="checkbox" name="recurring" ${item.recurring ? 'checked' : ''} /> Recorrente mensal (dia)
+              <input name="dayOfMonth" type="number" min="1" max="28" value="${item.dayOfMonth || 10}" class="w-16 bg-surface border border-border rounded-lg px-2 py-1 ml-auto" />
+            </label>
+            <button class="w-full rounded-xl bg-accent text-slate-950 font-semibold py-2.5">Salvar</button>
+          </form>
+        `;
+      } else if (type === 'task') {
+        const item = state.tasks.find(x => x.id === id) || { title: '', cost: 0, category: state.categories[0] || 'Geral' };
+        card.innerHTML = `
+          <div class="flex justify-between items-center"><h3 class="font-semibold">${id ? 'Editar' : 'Nova'} tarefa</h3><button onclick="closeModal()">✕</button></div>
+          <form onsubmit="saveTask(event, '${id || ''}')" class="space-y-3 text-sm">
+            <input name="title" required value="${escapeHtml(item.title)}" placeholder="Título" class="w-full bg-surface border border-border rounded-xl px-3 py-2" />
+            <div class="grid grid-cols-2 gap-2">
+              <input name="cost" type="number" step="0.01" value="${item.cost || 0}" placeholder="Custo previsto" class="bg-surface border border-border rounded-xl px-3 py-2" />
+              <select name="category" class="bg-surface border border-border rounded-xl px-3 py-2">${state.categories.map(c => `<option ${item.category === c ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}</select>
+            </div>
+            <button class="w-full rounded-xl bg-accent text-slate-950 font-semibold py-2.5">Salvar</button>
+          </form>
+        `;
+      } else if (type === 'habit') {
+        const item = state.habits.find(x => x.id === id) || { title: '', savingAmount: 0, goalId: state.goals[0]?.id || '' };
+        card.innerHTML = `
+          <div class="flex justify-between items-center"><h3 class="font-semibold">${id ? 'Editar' : 'Novo'} hábito</h3><button onclick="closeModal()">✕</button></div>
+          <form onsubmit="saveHabit(event, '${id || ''}')" class="space-y-3 text-sm">
+            <input name="title" required value="${escapeHtml(item.title)}" placeholder="Ex.: Ler 15 páginas" class="w-full bg-surface border border-border rounded-xl px-3 py-2" />
+            <input name="savingAmount" type="number" step="0.01" value="${item.savingAmount || 0}" placeholder="Economia estimada (R$)" class="w-full bg-surface border border-border rounded-xl px-3 py-2" />
+            <select name="goalId" class="w-full bg-surface border border-border rounded-xl px-3 py-2"><option value="">Sem meta</option>${state.goals.map(g => `<option value="${g.id}" ${item.goalId === g.id ? 'selected' : ''}>${escapeHtml(g.title)}</option>`).join('')}</select>
+            <button class="w-full rounded-xl bg-accent text-slate-950 font-semibold py-2.5">Salvar</button>
+          </form>
+        `;
+      } else if (type === 'note') {
+        const item = state.notes.find(x => x.id === id) || { title: '', body: '' };
+        card.innerHTML = `
+          <div class="flex justify-between items-center"><h3 class="font-semibold">${id ? 'Editar' : 'Nova'} nota</h3><button onclick="closeModal()">✕</button></div>
+          <form onsubmit="saveNote(event, '${id || ''}')" class="space-y-3 text-sm">
+            <input name="title" required value="${escapeHtml(item.title)}" placeholder="Título" class="w-full bg-surface border border-border rounded-xl px-3 py-2" />
+            <textarea name="body" rows="5" required placeholder="Escreva aqui..." class="w-full bg-surface border border-border rounded-xl px-3 py-2">${escapeHtml(item.body)}</textarea>
+            <button class="w-full rounded-xl bg-accent text-slate-950 font-semibold py-2.5">Salvar</button>
+          </form>
+        `;
+      }
+    }
+
+    function toggleTxFields(val) {
+      document.getElementById('goalSelectWrap')?.classList.toggle('hidden', val !== 'goal');
+      document.getElementById('installmentWrap')?.classList.toggle('hidden', val !== 'expense');
+    }
+    function closeModal() {
+      const b = document.getElementById('modalBackdrop'); b.classList.add('hidden'); b.classList.remove('flex');
+    }
+
+    function saveTx(e, id) {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      const type = f.get('type');
+      const baseTitle = f.get('title').trim();
+      const totalAmount = Number(f.get('amount'));
+      const dateStr = f.get('date') || TODAY_ISO;
+      const installments = Math.min(36, Math.max(1, Number(f.get('installments') || 1)));
+      const goalId = f.get('goalId') || null;
+
+      if (id) {
+        Object.assign(state.transactions.find(x => x.id === id), {
+          type, title: baseTitle, amount: totalAmount, category: f.get('category'),
+          account: f.get('account'), date: dateStr, recurring: f.get('recurring') === 'on',
+          dayOfMonth: Number(f.get('dayOfMonth') || 10), goalId
+        });
+      } else if (type === 'expense' && installments > 1) {
+        const part = Math.round((totalAmount / installments) * 100) / 100;
+        const baseMonth = dateStr.slice(0, 7);
+        const day = dateStr.slice(8, 10);
+        for (let i = 0; i < installments; i++) {
+          state.transactions.unshift({
+            id: `t_${Date.now()}_${i}`, type: 'expense',
+            title: `${baseTitle} (${i + 1}/${installments})`,
+            amount: part, category: f.get('category'), account: f.get('account'),
+            date: `${offsetMonth(baseMonth, i)}-${day}`, recurring: false, dayOfMonth: null
+          });
+        }
+      } else {
+        state.transactions.unshift({
+          id: 't_' + Date.now(), type, title: baseTitle, amount: totalAmount,
+          category: f.get('category'), account: f.get('account'), date: dateStr,
+          recurring: f.get('recurring') === 'on', dayOfMonth: Number(f.get('dayOfMonth') || 10), goalId
+        });
+        if (type === 'goal' && goalId) {
+          const g = state.goals.find(x => x.id === goalId);
+          if (g) g.current = Number(g.current || 0) + totalAmount;
+        }
+      }
+      saveState(); closeModal(); render();
+    }
+
+    function saveTask(e, id) {
+      e.preventDefault(); const f = new FormData(e.target);
+      const data = { title: f.get('title').trim(), cost: Number(f.get('cost') || 0), category: f.get('category'), dueDate: TODAY_ISO };
+      if (id) Object.assign(state.tasks.find(x => x.id === id), data);
+      else state.tasks.unshift({ id: 'k_' + Date.now(), done: false, ...data });
+      saveState(); closeModal(); render();
+    }
+    function saveHabit(e, id) {
+      e.preventDefault(); const f = new FormData(e.target);
+      const data = { title: f.get('title').trim(), savingAmount: Number(f.get('savingAmount') || 0), goalId: f.get('goalId') || null };
+      if (id) Object.assign(state.habits.find(x => x.id === id), data);
+      else state.habits.unshift({ id: 'h_' + Date.now(), streak: 0, doneDates: [], ...data });
+      saveState(); closeModal(); render();
+    }
+    function saveNote(e, id) {
+      e.preventDefault(); const f = new FormData(e.target);
+      const data = { title: f.get('title').trim(), body: f.get('body').trim(), updatedAt: TODAY_ISO };
+      if (id) Object.assign(state.notes.find(x => x.id === id), data);
+      else state.notes.unshift({ id: 'n_' + Date.now(), ...data });
+      saveState(); closeModal(); render();
+    }
+    function addCategoryOrAccount(kind) {
+      const input = document.getElementById(kind === 'cat' ? 'newCatInput' : 'newAccInput');
+      const val = (input.value || '').trim();
+      if (!val) return;
+      const list = kind === 'cat' ? state.categories : state.accounts;
+      if (!list.includes(val)) list.push(val);
+      input.value = ''; saveState(); render();
+    }
+    function configurePin() {
+      const pin = prompt('Digite um PIN numérico de 4 dígitos (ou deixe vazio para desativar):');
+      if (pin === null) return;
+      if (pin === '') { state.pinHash = null; unlocked = true; }
+      else if (/^\d{4}$/.test(pin)) { state.pinHash = hashPin(pin); unlocked = true; alert('PIN configurado.'); }
+      else alert('Use exatamente 4 dígitos numéricos.');
+      saveState(); render();
+    }
+
+    function render() {
+      if (state.pinHash && !unlocked) { showPinLock(); return; }
+      document.getElementById('lockBtn').classList.toggle('hidden', !state.pinHash);
+      document.getElementById('headerSubtitle').textContent = `Hoje: ${TODAY_ISO} • Mês: ${state.month}`;
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        const active = btn.dataset.tab === state.tab;
+        btn.className = `tab-btn flex flex-col items-center gap-0.5 py-1 rounded-xl ${active ? 'text-accent bg-accent/10' : 'text-slate-400'}`;
+      });
+      renderSearch();
+
+      const c = document.getElementById('viewContainer');
+      if (state.tab === 'today') {
+        const spent = monthExpenses(CURR_MONTH);
+        c.innerHTML = `
+          <div class="grid grid-cols-2 gap-3">
+            <div class="glass rounded-2xl p-4">
+              <p class="text-xs text-slate-400">Seguro gastar hoje</p>
+              <p class="text-xl font-bold text-emerald mt-1">${fmtMoney(safeDailySpend())}</p>
+            </div>
+            <div class="glass rounded-2xl p-4">
+              <p class="text-xs text-slate-400">Gasto no mês</p>
+              <p class="text-xl font-bold mt-1">${fmtMoney(spent)} <span class="text-xs text-slate-400">/ ${fmtMoney(state.budgetMonthly)}</span></p>
+            </div>
+          </div>
+          <section class="glass rounded-2xl p-4 space-y-2.5">
+            <div class="flex justify-between items-center"><h2 class="font-semibold text-sm">Hábitos de hoje</h2><button onclick="openModal('habit')" class="text-xs text-accent">+ Novo</button></div>
+            ${state.habits.map(h => {
+              const done = h.doneDates.includes(TODAY_ISO);
+              return `<div class="flex items-center justify-between bg-surface rounded-xl px-3 py-2.5 text-sm">
+                <button onclick="toggleHabit('${h.id}')" class="flex items-center gap-2.5 text-left">
+                  <span class="h-5 w-5 rounded-md border flex items-center justify-center ${done ? 'bg-emerald border-emerald text-slate-950' : 'border-slate-500'}">${done ? '✓' : ''}</span>
+                  <span class="${done ? 'line-through text-slate-400' : ''}">${escapeHtml(h.title)}</span>
+                </button>
+                <span class="text-xs text-amber">🔥 ${h.streak}d</span>
+              </div>`;
+            }).join('')}
+          </section>
+          <section class="glass rounded-2xl p-4 space-y-2.5">
+            <div class="flex justify-between items-center"><h2 class="font-semibold text-sm">Tarefas</h2><button onclick="openModal('task')" class="text-xs text-accent">+ Nova</button></div>
+            ${state.tasks.map(k => `
+              <div class="flex items-center justify-between bg-surface rounded-xl px-3 py-2.5 text-sm gap-2">
+                <button onclick="toggleTask('${k.id}')" class="flex items-center gap-2.5 text-left flex-1">
+                  <span class="h-5 w-5 rounded-md border flex items-center justify-center ${k.done ? 'bg-accent border-accent text-slate-950' : 'border-slate-500'}">${k.done ? '✓' : ''}</span>
+                  <span class="${k.done ? 'line-through text-slate-400' : ''}">${escapeHtml(k.title)}</span>
+                </button>
+                ${k.cost ? `<span class="text-xs text-rose">${fmtMoney(k.cost)}</span>` : ''}
+                <button onclick="openModal('task','${k.id}')" class="text-xs text-slate-400">✎</button>
+                <button onclick="deleteItem('tasks','${k.id}','${escapeHtml(k.title)}')" class="text-xs text-rose">✕</button>
+              </div>
+            `).join('')}
+          </section>
+          <section class="glass rounded-2xl p-4 space-y-2.5">
+            <div class="flex justify-between items-center"><h2 class="font-semibold text-sm">Notas rápidas</h2><button onclick="openModal('note')" class="text-xs text-accent">+ Nota</button></div>
+            ${state.notes.map(n => `
+              <div class="bg-surface rounded-xl p-3 space-y-1">
+                <div class="flex justify-between items-center"><strong class="text-sm">${escapeHtml(n.title)}</strong><div class="flex gap-2 text-xs"><button onclick="openModal('note','${n.id}')" class="text-accent">Editar</button><button onclick="deleteItem('notes','${n.id}','${escapeHtml(n.title)}')" class="text-rose">Excluir</button></div></div>
+                <p class="text-xs text-slate-400 whitespace-pre-line">${escapeHtml(n.body)}</p>
+              </div>
+            `).join('')}
+          </section>
+        `;
+      } else if (state.tab === 'finance') {
+        const inc = monthIncome(state.month);
+        const exp = monthExpenses(state.month);
+        const goalDep = monthGoalDeposits(state.month);
+        const list = state.transactions.filter(t => t.date.startsWith(state.month));
+        c.innerHTML = `
+          <div class="glass rounded-2xl p-3 flex items-center justify-between">
+            <button onclick="changeMonth(-1)" class="px-3 py-1 rounded-lg bg-surface">◀</button>
+            <strong class="text-sm">${state.month}</strong>
+            <button onclick="changeMonth(1)" class="px-3 py-1 rounded-lg bg-surface">▶</button>
+          </div>
+          <div class="grid grid-cols-3 gap-2 text-center">
+            <div class="glass rounded-2xl p-3"><p class="text-[11px] text-slate-400">Receitas</p><p class="font-bold text-emerald text-sm">${fmtMoney(inc)}</p></div>
+            <div class="glass rounded-2xl p-3"><p class="text-[11px] text-slate-400">Despesas</p><p class="font-bold text-rose text-sm">${fmtMoney(exp)}</p></div>
+            <div class="glass rounded-2xl p-3"><p class="text-[11px] text-slate-400">Aportes</p><p class="font-bold text-accent text-sm">${fmtMoney(goalDep)}</p></div>
+          </div>
+          ${renderEvolutionDashboard()}
+          <section class="glass rounded-2xl p-4 space-y-2">
+            <div class="flex justify-between items-center"><h2 class="font-semibold text-sm">Lançamentos</h2><button onclick="exportCSV()" class="text-xs text-accent">Exportar CSV</button></div>
+            ${list.length ? list.map(t => {
+              const color = t.type === 'income' ? 'text-emerald' : t.type === 'goal' ? 'text-accent' : 'text-rose';
+              const prefix = t.type === 'income' ? '+' : t.type === 'goal' ? '→' : '-';
+              return `<div class="flex items-center justify-between bg-surface rounded-xl px-3 py-2.5 text-sm gap-2">
+                <div>
+                  <div class="font-medium">${escapeHtml(t.title)} ${t.recurring ? '<span class="text-[10px] text-accent">↻</span>' : ''}</div>
+                  <div class="text-[11px] text-slate-400">${t.date} • ${escapeHtml(t.category)} • ${escapeHtml(t.account)}</div>
+                </div>
+                <div class="flex items-center gap-2">
+                  <span class="font-semibold ${color}">${prefix}${fmtMoney(t.amount)}</span>
+                  <button onclick="openModal('tx','${t.id}')" class="text-xs text-slate-400">✎</button>
+                  <button onclick="deleteItem('transactions','${t.id}','${escapeHtml(t.title)}')" class="text-xs text-rose">✕</button>
+                </div>
+              </div>`;
+            }).join('') : '<p class="text-xs text-slate-500">Sem lançamentos neste mês.</p>'}
+          </section>
+        `;
+      } else if (state.tab === 'habits') {
+        c.innerHTML = `
+          <section class="glass rounded-2xl p-4 space-y-3">
+            <div class="flex justify-between items-center"><h2 class="font-semibold text-sm">Hábitos</h2><button onclick="openModal('habit')" class="text-xs text-accent">+ Novo</button></div>
+            ${state.habits.map(h => `
+              <div class="flex items-center justify-between bg-surface rounded-xl px-3 py-2.5 text-sm">
+                <div>
+                  <div class="font-medium">${escapeHtml(h.title)}</div>
+                  <div class="text-xs text-slate-400">Sequência: ${h.streak} dias ${h.savingAmount ? `• Economia: R$ ${h.savingAmount}` : ''}</div>
+                </div>
+                <div class="flex gap-2 text-xs">
+                  <button onclick="openModal('habit','${h.id}')" class="text-accent">Editar</button>
+                  <button onclick="deleteItem('habits','${h.id}','${escapeHtml(h.title)}')" class="text-rose">Excluir</button>
+                </div>
+              </div>
+            `).join('')}
+          </section>
+          <section class="glass rounded-2xl p-4 space-y-3">
+            <h2 class="font-semibold text-sm">Metas</h2>
+            ${state.goals.map(g => {
+              const pct = Math.min(100, Math.round((g.current / Math.max(1, g.target)) * 100));
+              return `<div class="bg-surface rounded-xl p-3 space-y-1.5">
+                <div class="flex justify-between text-sm"><strong>${escapeHtml(g.title)}</strong><span>${pct}%</span></div>
+                <div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full bg-emerald" style="width:${pct}%"></div></div>
+                <div class="text-xs text-slate-400">${fmtMoney(g.current)} de ${fmtMoney(g.target)}</div>
+              </div>`;
+            }).join('')}
+          </section>
+        `;
+      } else {
+        c.innerHTML = `
+          <section class="glass rounded-2xl p-4 space-y-3 text-sm">
+            <h2 class="font-semibold">Orçamento & Segurança</h2>
+            <label class="block text-xs text-slate-400">Orçamento mensal (R$)
+              <input type="number" value="${state.budgetMonthly}" onchange="state.budgetMonthly=Number(this.value||0);saveState();render();" class="mt-1 w-full bg-surface border border-border rounded-xl px-3 py-2 text-sm text-white" />
+            </label>
+            <div class="flex flex-wrap gap-2">
+              <button onclick="configurePin()" class="rounded-xl bg-surface border border-border px-3 py-2 text-xs">${state.pinHash ? 'Alterar / Remover PIN' : 'Ativar PIN de 4 dígitos'}</button>
+              <button onclick="exportJSON()" class="rounded-xl bg-accent text-slate-950 font-semibold px-3 py-2 text-xs">Backup JSON</button>
+              <label class="rounded-xl bg-surface border border-border px-3 py-2 text-xs cursor-pointer">
+                Restaurar JSON <input type="file" accept=".json" class="hidden" onchange="importJSON(this.files[0])" />
+              </label>
+            </div>
+          </section>
+          <section class="glass rounded-2xl p-4 space-y-3 text-sm">
+            <h2 class="font-semibold">Categorias & Contas</h2>
+            <div class="flex gap-2"><input id="newCatInput" placeholder="Nova categoria" class="flex-1 bg-surface border border-border rounded-xl px-3 py-2 text-xs" /><button onclick="addCategoryOrAccount('cat')" class="rounded-xl bg-surface border border-border px-3 text-xs">+ Cat</button></div>
+            <div class="flex flex-wrap gap-1.5">${state.categories.map(x => `<span class="px-2.5 py-1 rounded-full bg-surface text-xs">${escapeHtml(x)}</span>`).join('')}</div>
+            <div class="flex gap-2 pt-2"><input id="newAccInput" placeholder="Nova conta" class="flex-1 bg-surface border border-border rounded-xl px-3 py-2 text-xs" /><button onclick="addCategoryOrAccount('acc')" class="rounded-xl bg-surface border border-border px-3 text-xs">+ Conta</button></div>
+            <div class="flex flex-wrap gap-1.5">${state.accounts.map(x => `<span class="px-2.5 py-1 rounded-full bg-surface text-xs">${escapeHtml(x)}</span>`).join('')}</div>
+          </section>
+          <section class="glass rounded-2xl p-4 space-y-1.5 text-xs text-slate-400">
+            <h2 class="font-semibold text-sm text-slate-100">Instalar no celular (Pré-PWA)</h2>
+            <p>• <strong>iPhone (Safari):</strong> Compartilhar → Adicionar à Tela de Início.</p>
+            <p>• <strong>Android (Chrome):</strong> Menu ⋮ → Instalar aplicativo / Adicionar à tela inicial.</p>
+          </section>
+        `;
+      }
+    }
+
+    try {
+      renderPinPad();
+      runRecurringForMonth(state.month);
+      render();
+    } catch (err) {
+      document.getElementById('viewContainer').innerHTML =
+        `<div class="glass rounded-2xl p-4 text-rose text-xs"><strong>Erro ao iniciar o app:</strong><br>${err.message}</div>`;
+    }
+  </script>
+</body>
+</html>
