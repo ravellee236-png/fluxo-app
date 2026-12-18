@@ -1,0 +1,104 @@
+{
+
+Copy path
+name
+:
+"Fluxo — Gestão Pessoal"
+
+Copy path
+short_name
+:
+"Fluxo"
+
+Copy path
+description
+:
+"Finanças, hábitos, metas e tarefas em um só lugar."
+
+Copy path
+start_url
+:
+"./index.html"
+
+Copy path
+scope
+:
+"./"
+
+Copy path
+display
+:
+"standalone"
+
+Copy path
+orientation
+:
+"portrait"
+
+Copy path
+background_color
+:
+"#090d16"
+
+Copy path
+theme_color
+:
+"#090d16"
+
+Copy path
+
+icons
+:
+[
+
+Copy path
+
+0
+:
+{
+
+Copy path
+src
+:
+"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='42' fill='%23090d16'/%3E%3Crect x='14' y='14' width='164' height='164' rx='32' fill='%23161f33' stroke='%2338bdf8' stroke-width='6'/%3E%3Ctext x='96' y='126' text-anchor='middle' font-family='Arial,sans-serif' font-weight='bold' font-size='100' fill='%2338bdf8'%3EF%3C/text%3E%3C/svg%3E"
+
+Copy path
+sizes
+:
+"192x192"
+
+Copy path
+type
+:
+"image/svg+xml"
+
+Copy path
+purpose
+:
+"any maskable"
+
+Copy path
+
+1
+:
+{
+
+Copy path
+src
+:
+"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='112' fill='%23090d16'/%3E%3Crect x='32' y='32' width='448' height='448' rx='88' fill='%23161f33' stroke='%2338bdf8' stroke-width='14'/%3E%3Ctext x='256' y='336' text-anchor='middle' font-family='Arial,sans-serif' font-weight='bold' font-size='270' fill='%2338bdf8'%3EF%3C/text%3E%3C/svg%3E"
+
+Copy path
+sizes
+:
+"512x512"
+
+Copy path
+type
+:
+"image/svg+xml"
+
+Copy path
+purpose
+:
+"any maskable"
