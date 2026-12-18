@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="pt-BR" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#090d16" />
+  <title>Fluxo — Gestão Pessoal</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            bg: '#090d16',
+            surface: '#111827',
+            card: '#161f33',
+            border: '#25324d',
+            accent: '#38bdf8',
+            emerald: '#10b981',
+            amber: '#f59e0b',
+            rose: '#f43f5e'
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    :root {
+      --sat: env(safe-area-inset-top, 0px);
+      --sab: env(safe-area-inset-bottom, 0px);
+    }
+    body {
+      background: radial-gradient(circle at top, #13203a 0%, #090d16 55%);
+      color: #f1f5f9;
+      font-family: Inter, system-ui, -apple-system, sans-serif;
+      padding-top: var(--sat);
+      padding-bottom: calc(var(--sab) + 84px);
+    }
+    .privacy-blur {
+      filter: blur(7px);
+      user-select: none;
+    }
+    .glass {
+      background: rgba(22, 31, 51, 0.85);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(148, 163, 184, 0.14);
+    }
+  </style>
+</head>
+<body class="min-h-screen antialiased">
+  <!-- Tela de Bloqueio por PIN -->
+  <div id="pinLockScreen" class="fixed inset-0 z-50 hidden flex-col items-center justify-center bg-bg/95 backdrop-blur-xl px-6">
+    <div class="w-full max-w-xs text-center space-y-6">
+      <div>
+        <div class="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-accent/15 text-accent text-xl font-bold">F</div>
+        <h1 class="text-xl font-semibold">Fluxo bloqueado</h1>
+        <p class="text-sm text-slate-400 mt-1">Digite seu PIN de 4 dígitos</p>
+      </div>
+      <div id="pinDots" class="flex justify-center gap-3">
+        <span class="h-3.5 w-3.5 rounded-full border border-slate-500"></span>
+        <span class="h-3.5 w-3.5 rounded-full border border-slate-500"></span>
+        <span class="h-3.5 w-3.5 rounded-full border border-slate-500"></span>
+        <span class="h-3.5 w-3.5 rounded-full border border-slate-500"></span>
+      </div>
+      <div class="grid grid-cols-3 gap-3 text-lg font-medium" id="pinPad"></div>
+      <p id="pinError" class="text-xs text-rose h-4"></p>
+    </div>
+  </div>
+
+  <!-- App Principal -->
+  <div id="appRoot" class="mx-auto max-w-xl px-4 pt-4">
+    <!-- Cabeçalho -->
+    <header class="flex items-center justify-between gap-2 mb-4">
+      <div>
+        <h1 class="text-xl font-bold tracking-tight flex items-center gap-2">
+          <span class="inline-block h-2.5 w-2.5 rounded-full bg-emerald"></span>
+          Fluxo
+        </h1>
+        <p id="headerSubtitle" class="text-xs text-slate-400"></p>
+      </div>
+      <div class="flex items-center gap-2">
+        <button onclick="toggleSearch()" class="glass rounded-xl p-2.5 text-slate-200 hover:border-accent/50" title="Busca global">🔍</button>
+        <button onclick="togglePrivacy()" class="glass rounded-xl p-2.5 text-slate-200 hover:border-accent/50" title="Modo privacidade">👁️</button>
+        <button onclick="lockNow()" id="lockBtn" class="glass hidden rounded-xl p-2.5 text-slate-200 hover:border-accent/50" title="Bloquear">🔒</button>
+      </div>
+    </header>
+
+    <!-- Busca Global -->
+    <section id="searchBar" class="hidden mb-4 glass rounded-2xl p-3 space-y-2">
+      <div class="flex items-center gap-2">
+        <input id="searchInput" oninput="render()" placeholder="Buscar em finanças, hábitos, metas, tarefas e notas..." class="w-full bg-surface border border-border rounded-xl px-3 py-2 text-sm outline-none focus:border-accent" />
+        <button onclick="clearSearch()" class="text-xs text-slate-400 px-2">Limpar</button>
+      </div>
+      <div id="searchResults" class="space-y-1.5 max-h-60 overflow-y-auto text-xs"></div>
+    </section>
+
+    <!-- Conteúdo -->
+    <main id="viewContainer" class="space-y-4"></main>
+  </div>
+
+  <!-- Barra de Undo -->
+  <div id="undoToast" class="fixed bottom-20 left-1/2 -translate-x-1/2 z-40 hidden items-center gap-3 rounded-2xl bg-slate-900 border border-accent/40 px-4 py-2.5 shadow-xl text-sm">
+    <span id="undoText">Item excluído</span>
+    <button onclick="runUndo()" class="font-semibold text-accent underline">Desfazer</button>
+  </div>
+
+  <!-- Navegação Inferior -->
+  <nav class="fixed bottom-0 inset-x-0 z-30 glass border-t border-border" style="padding-bottom: var(--sab);">
+    <div class="mx-auto max-w-xl grid grid-cols-5 items-center py-2 px-2 text-[11px]">
+      <button data-tab="today" onclick="setTab('today')" class="tab-btn flex flex-col items-center gap-0.5 py-1 rounded-xl">🏠<span>Hoje</span></button>
+      <button data-tab="finance" onclick="setTab('finance')" class="tab-btn flex flex-col items-center gap-0.5 py-1 rounded-xl">💳<span>Finanças</span></button>
+      <button onclick="openModal('tx')" class="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-accent text-slate-950 font-bold text-xl shadow-lg">+</button>
+      <button data-tab="habits" onclick="setTab('habits')" class="tab-btn flex flex-col items-center gap-0.5 py-1 rounded-xl">🔥<span>Rotina</span></button>
+      <button data-tab="settings" onclick="setTab('settings')" class="tab-btn flex flex-col items-center gap-0.5 py-1 rounded-xl">⚙️<span>Ajustes</span></button>
+    </div>
+  </nav>
+
+  <!-- Modal Genérico -->
+  <div id="modalBackdrop" class="fixed inset-0 z-50 hidden items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm p-0 sm:p-4">
+    <div id="modalCard" class="w-full max-w-lg glass rounded-t-3xl sm:rounded-3xl p-5 max-h-[90vh] overflow-y-auto space-y-4"></div>
+  </div>
+
+  <script>
+    const STORAGE_KEY = 'fluxo_personal_v2';
+    const TODAY_ISO = new Date().toISOString().slice(0, 10);
+    const CURR_MONTH = TODAY_ISO.slice(0, 7);
+
+    function offsetMonth(monthStr, delta) {
+      const [y, m] = monthStr.split('-').map(Number);
+      const d = new Date(y, m - 1 + delta, 1);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    }
+
+    const PREV_MONTH = offsetMonth
